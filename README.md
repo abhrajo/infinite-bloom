@@ -45,29 +45,6 @@ Wander infinitely in any direction through bioluminescent wildflowers, drifting 
 
 ---
 
-## 🗂️ Project Structure
-
-```text
-infinite-bloom/
-├── index.html          # Viewport canvas & glassmorphic HUD
-├── styles.css          # Responsive frosted-glass UI & equal-width control pills
-├── assets/
-│   └── preview.gif     # Live capture of meadow interaction & word morphing
-└── src/
-    ├── main.js         # Camera roaming, render loop, landmarks, persistence & GIF/PNG export
-    ├── glowCache.js    # Pre-baked 128×128 radial glow sprite atlas for smooth rendering
-    ├── world.js        # Infinite chunking, multi-tier grass, landmarks & species planting
-    ├── flowers.js      # 12 procedural flower species, two-tone petals & batched glow pass
-    ├── particles.js    # Fireflies, windborne petals, dandelion seeds, butterflies & disintegration
-    ├── wordMorph.js    # Contour-guided multi-line sampling & mobile auto-fitting
-    ├── gifEncoder.js   # Zero-dependency GIF89a median-cut + LZW encoder
-    ├── audio.js        # Directional stereo breeze noise, water drops & mood-matched chimes
-    ├── moods.js        # Twilight, Aurora, Golden, and Moonlit palettes
-    └── math.js         # Spatial hashing, Mulberry32 PRNG, fBm noise & easing
-```
-
----
-
 ## 🚀 Run Locally
 
 Because the app uses native ES modules, serve it over HTTP rather than opening `index.html` directly via `file://`:
