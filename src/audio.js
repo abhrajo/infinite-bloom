@@ -1,17 +1,11 @@
-// Procedural Web Audio API soundscape: directional meadow breeze + pentatonic bloom chimes
+// Procedural Web Audio API soundscape: directional meadow breeze + mood-matched chimes
 
-// D major / Lydian dreamy pentatonic frequencies across two octaves
-const CHIME_SCALE = [
-  587.33, // D5
-  659.25, // E5
-  739.99, // F#5
-  880.00, // A5
-  987.77, // B5
-  1174.66, // D6
-  1318.51, // E6
-  1479.98, // F#6
-  1760.00, // A6
-];
+const MOOD_SCALES = {
+  twilight: [587.33, 659.25, 739.99, 880.00, 987.77, 1174.66, 1318.51, 1479.98, 1760.00], // D Lydian
+  aurora:   [493.88, 587.33, 659.25, 739.99, 880.00, 987.77, 1174.66, 1318.51, 1479.98], // E sus crystal
+  golden:   [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51, 1567.98], // C warm major
+  moonlit:  [554.37, 659.25, 739.99, 830.61, 987.77, 1108.73, 1318.51, 1479.98, 1661.22], // F# nocturnal
+};
 
 export class MeadowAudio {
   constructor() {
@@ -20,6 +14,13 @@ export class MeadowAudio {
     this.masterGain = null;
     this.lastChimeTime = 0;
     this.breezeLayers = null;
+    this.moodKey = 'twilight';
+  }
+
+  setMood(moodKey) {
+    if (MOOD_SCALES[moodKey]) {
+      this.moodKey = moodKey;
+    }
   }
 
   toggle() {
@@ -133,9 +134,9 @@ export class MeadowAudio {
   }
 
   /**
-   * Modulates directional breeze panning, filter warmth, and rustle gusts synced to field wind.
+   * Modulates directional breeze panning, filter warmth, and rustle gusts synced to field wind + camera glide.
    */
-  updateBreeze(simTime, wind, cursorNormX = 0, cursorSpeed = 0, cursorActive = false) {
+  updateBreeze(simTime, wind, cursorNormX = 0, cursorSpeed = 0, cursorActive = false, cameraSpeed = 0) {
     if (!this.enabled || !this.ctx || !this.breezeLayers) return;
 
     const now = this.ctx.currentTime;
@@ -143,6 +144,7 @@ export class MeadowAudio {
 
     const strength = wind ? wind.strength : 0.4;
     const windDirX = wind ? wind.nx : 0;
+    const travelBoost = Math.min(0.65, cameraSpeed / 750);
 
     // Gentle multi-directional sweeping tied to current breeze direction + secondary gust angle
     const dirA = windDirX * 0.65 + Math.sin(simTime * 0.17) * 0.22;
@@ -150,14 +152,14 @@ export class MeadowAudio {
 
     const subGust = 0.5 + 0.5 * Math.sin(simTime * 0.41 + 2.1);
 
-    lowWind.filter.frequency.setTargetAtTime(220 + strength * 310, now, 0.2);
-    lowWind.gain.gain.setTargetAtTime(0.055 + strength * 0.125, now, 0.22);
+    lowWind.filter.frequency.setTargetAtTime(220 + (strength + travelBoost * 0.7) * 310, now, 0.2);
+    lowWind.gain.gain.setTargetAtTime(0.055 + (strength + travelBoost * 0.65) * 0.125, now, 0.22);
     if (lowWind.panner) {
       lowWind.panner.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, dirA)), now, 0.22);
     }
 
-    highRustle.filter.frequency.setTargetAtTime(600 + strength * 540 + subGust * 180, now, 0.2);
-    highRustle.gain.gain.setTargetAtTime(0.014 + strength * 0.058 + subGust * 0.015, now, 0.22);
+    highRustle.filter.frequency.setTargetAtTime(600 + (strength + travelBoost * 0.6) * 540 + subGust * 180, now, 0.2);
+    highRustle.gain.gain.setTargetAtTime(0.014 + (strength + travelBoost * 0.5) * 0.058 + subGust * 0.015, now, 0.22);
     if (highRustle.panner) {
       highRustle.panner.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, dirB)), now, 0.22);
     }
@@ -178,7 +180,8 @@ export class MeadowAudio {
     if (now - this.lastChimeTime < 0.065) return;
     this.lastChimeTime = now;
 
-    const freq = CHIME_SCALE[Math.abs(noteIndex) % CHIME_SCALE.length];
+    const scale = MOOD_SCALES[this.moodKey] || MOOD_SCALES.twilight;
+    const freq = scale[Math.abs(noteIndex) % scale.length];
     const osc = this.ctx.createOscillator();
     const overtone = this.ctx.createOscillator();
     const env = this.ctx.createGain();
@@ -226,5 +229,51 @@ export class MeadowAudio {
         this.playBloomChime(idx, 0.8, notePan);
       }, step * 55);
     });
+  }
+
+  playWordReleaseChord() {
+    if (!this.enabled || !this.ctx) return;
+    const offsets = [0.4, 0.15, -0.15, -0.4];
+    [5, 4, 2, 0].forEach((idx, step) => {
+      setTimeout(() => {
+        this.lastChimeTime = 0;
+        this.playBloomChime(idx, 0.55, offsets[step]);
+      }, step * 75);
+    });
+  }
+
+  /**
+   * Soft glassy water-drop tone for Dew Pool ripples.
+   */
+  playWaterDrop(pan = 0) {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastChimeTime < 0.12) return;
+    this.lastChimeTime = now;
+
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    const panner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+
+    const startFreq = 720 + Math.random() * 260;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(startFreq * 1.48, now + 0.11);
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(0.11, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+    osc.connect(env);
+    if (panner) {
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      env.connect(panner);
+      panner.connect(this.masterGain);
+    } else {
+      env.connect(this.masterGain);
+    }
+
+    osc.start(now);
+    osc.stop(now + 0.38);
   }
 }

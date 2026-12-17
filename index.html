@@ -17,13 +17,15 @@
 
   <!-- Minimal floating HUD -->
   <header class="hud-top" id="hud">
-    <div class="glass-pill brand-pill">
+    <button class="glass-pill brand-pill" id="share-btn" type="button" title="Copy shareable meadow coordinates link">
       <span class="brand-orb" aria-hidden="true"></span>
       <div class="brand-text">
         <h1>Infinite Bloom</h1>
         <p class="coords-readout" id="coords-readout">0m N · 0m E</p>
       </div>
-    </div>
+    </button>
+
+    <div class="toast-pill glass-pill" id="toast-pill" role="status" aria-live="polite"></div>
 
     <div class="hud-stats glass-pill" title="Flowers awakened by your presence">
       <div class="stat-item">
@@ -55,9 +57,9 @@
           type="text"
           id="word-input"
           class="word-input"
-          placeholder="Type a word..."
-          maxlength="18"
-          aria-label="Enter a word for fireflies and petals to form"
+          placeholder="Type a word or phrase..."
+          maxlength="34"
+          aria-label="Enter a word or phrase for fireflies and petals to form"
         />
         <button type="submit" class="word-btn primary" id="word-form-btn" title="Transform fireflies and petals into this word">
           Form
@@ -65,12 +67,10 @@
         <button type="button" class="word-btn hidden" id="word-clear-btn" title="Release fireflies and petals back to the meadow">
           Release
         </button>
+        <button type="button" class="word-btn png-btn" id="word-png-btn" title="Save meadow snapshot as PNG">
+          PNG
+        </button>
         <button type="button" class="word-btn gif-btn" id="word-gif-btn" title="Record transformation and download as GIF">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
-          </svg>
           <span id="word-gif-label">GIF</span>
         </button>
       </form>
@@ -91,6 +91,15 @@
       </div>
 
       <div class="glass-pill action-bar">
+        <button class="icon-btn" id="brush-btn" title="Choose flower type planted on click">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a3 3 0 0 1 3 3c0 1.4-1.2 2.4-3 3-1.8-.6-3-1.6-3-3a3 3 0 0 1 3-3z"></path>
+            <path d="M12 9v12"></path>
+            <path d="M12 16c2.5 0 4.5-1.5 4.5-3.5-2.5 0-4.5 1.5-4.5 3.5z"></path>
+          </svg>
+          <span class="brush-label" id="brush-label">Wildflower</span>
+        </button>
+
         <button class="icon-btn" id="audio-toggle" title="Toggle bloom chimes & wind audio" aria-pressed="false">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
@@ -128,6 +137,6 @@
     </svg>
   </button>
 
-  <script type="module" src="src/main.js?v=4"></script>
+  <script type="module" src="src/main.js?v=8"></script>
 </body>
 </html>

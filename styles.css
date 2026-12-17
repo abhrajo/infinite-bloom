@@ -82,6 +82,36 @@ body {
   align-items: center;
   gap: 12px;
   padding: 9px 18px 9px 13px;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.25s ease, transform 0.2s ease;
+}
+
+.brand-pill:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.toast-pill {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  padding: 7px 16px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 15;
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.toast-pill.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .brand-orb {
@@ -173,7 +203,7 @@ body {
 .hud-controls {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 10px;
   flex-shrink: 0;
   pointer-events: auto;
@@ -193,7 +223,8 @@ body {
 }
 
 .word-input {
-  width: 128px;
+  flex: 1 1 188px;
+  min-width: 140px;
   border: none;
   outline: none;
   background: transparent;
@@ -248,6 +279,15 @@ body {
   background: rgba(103, 232, 249, 0.28);
 }
 
+.word-btn.png-btn {
+  background: rgba(192, 132, 252, 0.16);
+  color: #f3e8ff;
+}
+
+.word-btn.png-btn:hover:not(:disabled) {
+  background: rgba(192, 132, 252, 0.28);
+}
+
 .word-btn:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -260,13 +300,16 @@ body {
 .mood-switcher {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   padding: 5px;
 }
 
 .mood-btn {
+  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   border: none;
   background: transparent;
@@ -317,13 +360,16 @@ body {
 .action-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   padding: 5px;
 }
 
 .icon-btn {
+  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   border: none;
   background: transparent;
@@ -335,6 +381,10 @@ body {
   border-radius: 999px;
   cursor: pointer;
   transition: all 0.25s ease;
+}
+
+#ui-toggle {
+  flex: 0 0 auto;
 }
 
 .icon-btn:hover {
@@ -365,6 +415,12 @@ body {
   pointer-events: none;
   flex: 1 1 auto;
   min-width: 0;
+  transition: opacity 0.85s ease, transform 0.85s ease;
+}
+
+.hud-hint.hint-auto-hidden {
+  opacity: 0;
+  transform: translateY(6px);
 }
 
 .hint-pill {
@@ -440,22 +496,30 @@ body {
     display: none;
   }
   .hud-controls {
-    align-items: center;
+    align-items: stretch;
+    width: min(100%, 360px);
   }
   .mood-switcher {
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: space-between;
   }
   .word-bar {
     max-width: 100%;
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: space-between;
   }
   .word-input {
-    width: 112px;
+    flex: 1 1 160px;
+    min-width: 130px;
   }
   .btn-label {
     display: none;
+  }
+  .brush-label {
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

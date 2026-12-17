@@ -1,5 +1,6 @@
 import { TAU, clamp, lerp } from './math.js';
-import { FLOWER_PALETTES } from './flowers.js?v=2';
+import { FLOWER_PALETTES } from './flowers.js?v=7';
+import { getGlowSprite } from './glowCache.js';
 
 /**
  * Manages bioluminescent fireflies that drift across the infinite meadow,
@@ -194,8 +195,12 @@ export class FireflySystem {
         f.x += f.vx * dt;
         f.y += f.vy * dt;
 
-        f.trail.push({ x: f.x, y: f.y });
-        if (f.trail.length > 5) f.trail.shift();
+        if (dist > 10) {
+          f.trail.push({ x: f.x, y: f.y });
+          if (f.trail.length > 5) f.trail.shift();
+        } else if (f.trail.length > 0) {
+          f.trail.length = 0;
+        }
         continue;
       }
 
@@ -280,22 +285,16 @@ export class FireflySystem {
         ctx.stroke();
       }
 
-      // Outer bioluminescent halo (tight & beaded when outlining a word, scaled for mobile)
+      // Outer bioluminescent halo via pre-baked sprite (zero gradient allocations per frame)
       const inWord = Boolean(f.targetOffset);
       const ws = inWord ? this.wordScale : 1;
       const haloR = inWord
         ? f.size * ws * (2.0 + brightness * 0.85)
         : f.size * (5.2 + brightness * 4.5);
-      const grad = ctx.createRadialGradient(f.x, f.y, 0.5, f.x, f.y, haloR);
-      grad.addColorStop(0, palette.core);
-      grad.addColorStop(0.28, palette.glow);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      const sprite = getGlowSprite(palette.glow, true);
 
-      ctx.globalAlpha = clamp((inWord ? 0.28 : 0.68) * brightness * fadeMul, 0, 0.92);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, haloR, 0, TAU);
-      ctx.fill();
+      ctx.globalAlpha = clamp((inWord ? 0.30 : 0.72) * brightness * fadeMul, 0, 0.94);
+      ctx.drawImage(sprite, f.x - haloR, f.y - haloR, haloR * 2, haloR * 2);
 
       // Bright core
       ctx.globalAlpha = clamp((inWord ? 0.92 : 0.95) * brightness * fadeMul, 0, 1);
@@ -651,5 +650,264 @@ export class SparkSystem {
       ctx.fill();
     }
     ctx.restore();
+  }
+}
+
+/**
+ * Silky dandelion seed puffs released when brushing past glowingDandelion flowers.
+ */
+export class SeedSystem {
+  constructor() {
+    this.seeds = [];
+  }
+
+  spawnFromDandelion(x, y, count = 6) {
+    for (let i = 0; i < count; i++) {
+      const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.9;
+      const speed = 18 + Math.random() * 34;
+      this.seeds.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 8,
+        size: 3.8 + Math.random() * 2.5,
+        rot: (Math.random() - 0.5) * 0.6,
+        phase: Math.random() * TAU,
+        age: 0,
+        life: 4.5 + Math.random() * 3.0,
+      });
+    }
+    if (this.seeds.length > 160) {
+      this.seeds.splice(0, this.seeds.length - 160);
+    }
+  }
+
+  update(dt, time, wind) {
+    const targetSpeed = 16 + wind.strength * 72;
+    for (let i = this.seeds.length - 1; i >= 0; i--) {
+      const s = this.seeds[i];
+      s.age += dt;
+      if (s.age >= s.life) {
+        this.seeds.splice(i, 1);
+        continue;
+      }
+      const bob = Math.sin(time * 2.2 + s.phase) * 14;
+      const goalVX = wind.nx * targetSpeed + Math.cos(time * 1.4 + s.phase) * 10;
+      const goalVY = wind.ny * targetSpeed - 12 + bob;
+      s.vx = lerp(s.vx, goalVX, clamp(dt * 1.6, 0, 1));
+      s.vy = lerp(s.vy, goalVY, clamp(dt * 1.6, 0, 1));
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.rot = lerp(s.rot, s.vx * 0.008, clamp(dt * 3, 0, 1));
+    }
+  }
+
+  draw(ctx) {
+    ctx.save();
+    for (const s of this.seeds) {
+      const fadeIn = clamp(s.age / 0.25, 0, 1);
+      const fadeOut = 1 - Math.pow(s.age / s.life, 2.2);
+      ctx.globalAlpha = fadeIn * fadeOut * 0.85;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rot);
+
+      // Silky parachute rays + glowing seed tip
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.lineWidth = 0.85;
+      for (let r = -2; r <= 2; r++) {
+        const a = -Math.PI * 0.5 + r * 0.34;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * s.size, Math.sin(a) * s.size);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(0, s.size * 0.38, 1.1, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+const BUTTERFLY_COLORS = [
+  { wingA: '#67e8f9', wingB: '#e0f2fe', glow: 'rgba(103, 232, 249, 0.45)' },
+  { wingA: '#f472b6', wingB: '#fce7f3', glow: 'rgba(244, 114, 182, 0.45)' },
+  { wingA: '#fbbf24', wingB: '#fef3c7', glow: 'rgba(251, 191, 36, 0.45)' },
+  { wingA: '#c084fc', wingB: '#f3e8ff', glow: 'rgba(192, 132, 252, 0.45)' },
+];
+
+/**
+ * Luminous meadow butterflies that flutter between open blooms, perch gently,
+ * and take flight when approached by the cursor.
+ */
+export class ButterflySystem {
+  constructor(count = 16) {
+    this.count = count;
+    this.butterflies = [];
+    this.initialized = false;
+  }
+
+  init(camX, camY, viewW, viewH) {
+    this.butterflies = [];
+    const spanW = viewW + 240;
+    const spanH = viewH + 240;
+    for (let i = 0; i < this.count; i++) {
+      this.butterflies.push({
+        x: camX + (Math.random() - 0.5) * spanW,
+        y: camY + (Math.random() - 0.5) * spanH,
+        vx: (Math.random() - 0.5) * 36,
+        vy: (Math.random() - 0.5) * 36,
+        heading: Math.random() * TAU,
+        wingPhase: Math.random() * TAU,
+        size: 5.5 + Math.random() * 3.2,
+        palette: BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length],
+        restTimer: 0,
+        targetFlower: null,
+        searchTimer: Math.random() * 2,
+      });
+    }
+    this.initialized = true;
+  }
+
+  scatterFrom(wx, wy, radius = 160) {
+    const r2 = radius * radius;
+    for (const b of this.butterflies) {
+      const dx = b.x - wx;
+      const dy = b.y - wy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < r2 && d2 > 1) {
+        const d = Math.sqrt(d2);
+        b.restTimer = 0;
+        b.targetFlower = null;
+        b.vx += (dx / d) * 140;
+        b.vy += (dy / d) * 140 - 30;
+      }
+    }
+  }
+
+  update(dt, time, camX, camY, viewW, viewH, visibleFlowers, wind, cursorWorldX, cursorWorldY, cursorActive) {
+    if (!this.initialized) {
+      this.init(camX, camY, viewW, viewH);
+    }
+
+    const halfW = (viewW + 280) * 0.5;
+    const halfH = (viewH + 280) * 0.5;
+
+    for (const b of this.butterflies) {
+      // Cursor startle check
+      if (cursorActive) {
+        const cdx = b.x - cursorWorldX;
+        const cdy = b.y - cursorWorldY;
+        const cd2 = cdx * cdx + cdy * cdy;
+        if (cd2 < 105 * 105 && cd2 > 1) {
+          const cd = Math.sqrt(cd2);
+          b.restTimer = 0;
+          b.targetFlower = null;
+          const push = (1 - cd / 105) * 260;
+          b.vx += (cdx / cd) * push * dt;
+          b.vy += (cdy / cd) * push * dt;
+        }
+      }
+
+      if (b.restTimer > 0 && b.targetFlower) {
+        b.restTimer -= dt;
+        b.x = lerp(b.x, b.targetFlower.x, clamp(dt * 6, 0, 1));
+        b.y = lerp(b.y, b.targetFlower.y - b.targetFlower.stemHeight, clamp(dt * 6, 0, 1));
+        b.wingPhase += dt * 3.2; // slow gentle wing breathing while perched
+        continue;
+      }
+
+      b.searchTimer -= dt;
+      if (b.searchTimer <= 0 && visibleFlowers.length > 0 && !b.targetFlower) {
+        b.searchTimer = 2.5 + Math.random() * 3.5;
+        const candidate = visibleFlowers[Math.floor(Math.random() * visibleFlowers.length)];
+        if (candidate && candidate.bloom > 0.45) {
+          b.targetFlower = candidate;
+        }
+      }
+
+      if (b.targetFlower) {
+        const tx = b.targetFlower.x;
+        const ty = b.targetFlower.y - b.targetFlower.stemHeight;
+        const dx = tx - b.x;
+        const dy = ty - b.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 10) {
+          b.restTimer = 1.6 + Math.random() * 2.2;
+          b.vx = 0;
+          b.vy = 0;
+          continue;
+        } else if (dist > 340) {
+          b.targetFlower = null;
+        } else {
+          b.vx += (dx / dist) * 95 * dt;
+          b.vy += (dy / dist) * 95 * dt;
+        }
+      } else {
+        b.heading += (Math.random() - 0.5) * 4.2 * dt;
+        b.vx += (Math.cos(b.heading) * 48 + wind.nx * 18 * wind.strength) * dt;
+        b.vy += (Math.sin(b.heading) * 42 + wind.ny * 14 * wind.strength) * dt;
+      }
+
+      const drag = Math.pow(0.24, dt);
+      b.vx *= drag;
+      b.vy *= drag;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.wingPhase += dt * (14 + Math.hypot(b.vx, b.vy) * 0.14);
+
+      if (b.x < camX - halfW) { b.x += halfW * 2; b.targetFlower = null; }
+      else if (b.x > camX + halfW) { b.x -= halfW * 2; b.targetFlower = null; }
+      if (b.y < camY - halfH) { b.y += halfH * 2; b.targetFlower = null; }
+      else if (b.y > camY + halfH) { b.y -= halfH * 2; b.targetFlower = null; }
+    }
+  }
+
+  draw(ctx) {
+    for (const b of this.butterflies) {
+      const flap = 0.25 + 0.75 * Math.abs(Math.sin(b.wingPhase));
+      const angle = Math.hypot(b.vx, b.vy) > 6 ? Math.atan2(b.vy, b.vx) + Math.PI * 0.5 : Math.sin(b.wingPhase * 0.2) * 0.25;
+
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(angle);
+
+      // Soft bioluminescent aura via cached sprite
+      const auraR = b.size * 2.2;
+      const sprite = getGlowSprite(b.palette.glow, false);
+      ctx.drawImage(sprite, -auraR, -auraR, auraR * 2, auraR * 2);
+
+      // Left & Right upper + lower wings
+      [-1, 1].forEach((side) => {
+        ctx.save();
+        ctx.scale(side * flap, 1);
+        ctx.fillStyle = b.palette.wingA;
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.moveTo(0, -1);
+        ctx.bezierCurveTo(b.size * 1.15, -b.size * 1.1, b.size * 1.35, 0, 0, b.size * 0.15);
+        ctx.fill();
+
+        ctx.fillStyle = b.palette.wingB;
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.moveTo(0, b.size * 0.1);
+        ctx.bezierCurveTo(b.size * 0.9, b.size * 0.2, b.size * 0.75, b.size * 0.95, 0, b.size * 0.55);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Tiny body
+      ctx.fillStyle = '#fffef2';
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 0.9, b.size * 0.42, 0, 0, TAU);
+      ctx.fill();
+
+      ctx.restore();
+    }
   }
 }
