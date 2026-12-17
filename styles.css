@@ -500,17 +500,41 @@ body {
     width: min(100%, 360px);
   }
   .mood-switcher {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: space-between;
+    padding: 4px;
+    gap: 2px;
+  }
+  .mood-btn {
+    padding: 5px 6px;
+    font-size: 0.70rem;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .mood-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
   }
   .word-bar {
     max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    padding: 4px 5px 4px 12px;
+    gap: 4px;
   }
   .word-input {
-    flex: 1 1 160px;
-    min-width: 130px;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 0.73rem;
+  }
+  .word-btn {
+    padding: 5px 8px;
+    font-size: 0.70rem;
+    flex-shrink: 0;
+  }
+  .action-bar {
+    flex-wrap: nowrap;
+    padding: 4px;
   }
   .btn-label {
     display: none;
