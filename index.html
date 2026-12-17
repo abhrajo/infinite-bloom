@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Infinite Bloom — Enchanted Meadow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Merienda:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="meadow-canvas" aria-label="Interactive infinite magical flower meadow"></canvas>
+
+  <!-- Subtle vignette & atmospheric overlay handled cleanly with CSS pointer-events: none -->
+  <div class="atmosphere-vignette" aria-hidden="true"></div>
+
+  <!-- Minimal floating HUD -->
+  <header class="hud-top" id="hud">
+    <div class="glass-pill brand-pill">
+      <span class="brand-orb" aria-hidden="true"></span>
+      <div class="brand-text">
+        <h1>Infinite Bloom</h1>
+        <p class="coords-readout" id="coords-readout">0m N · 0m E</p>
+      </div>
+    </div>
+
+    <div class="hud-stats glass-pill" title="Flowers awakened by your presence">
+      <div class="stat-item">
+        <span class="stat-label">Bloomed</span>
+        <span class="stat-value" id="bloom-count">0</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-label">Planted</span>
+        <span class="stat-value" id="planted-count">0</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="hud-bottom" id="hud-bottom">
+    <footer class="hud-hint" id="hud-hint">
+      <div class="glass-pill hint-pill">
+        <span><strong>Move cursor</strong> to awaken flowers &amp; guide fireflies</span>
+        <span class="hint-sep">·</span>
+        <span><strong>Click</strong> to plant &amp; ripple</span>
+        <span class="hint-sep">·</span>
+        <span><strong>WASD / Arrows / Drag</strong> to wander infinitely</span>
+      </div>
+    </footer>
+
+    <aside class="hud-controls" id="hud-controls">
+      <form class="glass-pill word-bar" id="word-form" autocomplete="off">
+        <input
+          type="text"
+          id="word-input"
+          class="word-input"
+          placeholder="Type a word..."
+          maxlength="18"
+          aria-label="Enter a word for fireflies and petals to form"
+        />
+        <button type="submit" class="word-btn primary" id="word-form-btn" title="Transform fireflies and petals into this word">
+          Form
+        </button>
+        <button type="button" class="word-btn hidden" id="word-clear-btn" title="Release fireflies and petals back to the meadow">
+          Release
+        </button>
+        <button type="button" class="word-btn gif-btn" id="word-gif-btn" title="Record transformation and download as GIF">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span id="word-gif-label">GIF</span>
+        </button>
+      </form>
+
+      <div class="glass-pill mood-switcher" role="group" aria-label="Atmosphere mood">
+        <button class="mood-btn active" data-mood="twilight" title="Enchanted Twilight">
+          <span class="mood-dot mood-twilight"></span>Twilight
+        </button>
+        <button class="mood-btn" data-mood="aurora" title="Aurora Borealis">
+          <span class="mood-dot mood-aurora"></span>Aurora
+        </button>
+        <button class="mood-btn" data-mood="golden" title="Golden Dusk">
+          <span class="mood-dot mood-golden"></span>Golden
+        </button>
+        <button class="mood-btn" data-mood="moonlit" title="Moonlit Mist">
+          <span class="mood-dot mood-moonlit"></span>Moonlit
+        </button>
+      </div>
+
+      <div class="glass-pill action-bar">
+        <button class="icon-btn" id="audio-toggle" title="Toggle bloom chimes & wind audio" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+            <path class="sound-wave" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path class="sound-wave" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            <line class="sound-mute" x1="22" y1="9" x2="16" y2="15"></line>
+            <line class="sound-mute" x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+          <span class="btn-label">Chimes</span>
+        </button>
+
+        <button class="icon-btn" id="home-btn" title="Float back to meadow origin (0, 0)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polygon points="12 7 14.5 12 12 17 9.5 12 12 7"></polygon>
+          </svg>
+          <span class="btn-label">Origin</span>
+        </button>
+
+        <button class="icon-btn" id="ui-toggle" title="Toggle HUD visibility (H)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Floating restore button when HUD is hidden -->
+  <button class="restore-hud-btn glass-pill hidden" id="restore-hud-btn" title="Show HUD (H)">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+  </button>
+
+  <script type="module" src="src/main.js?v=4"></script>
+</body>
+</html>

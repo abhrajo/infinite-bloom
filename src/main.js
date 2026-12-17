@@ -1,0 +1,920 @@
+import { TAU, clamp, lerp } from './math.js';
+import { MOODS } from './moods.js';
+import { drawFlower } from './flowers.js?v=2';
+import { MeadowWorld, drawBloomRipple } from './world.js?v=2';
+import { FireflySystem, PetalSystem, SparkSystem } from './particles.js?v=4';
+import { MeadowAudio } from './audio.js?v=2';
+import { sampleWordTargets } from './wordMorph.js';
+import { encodeAnimatedGif } from './gifEncoder.js';
+
+const canvas = document.getElementById('meadow-canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+const coordsEl = document.getElementById('coords-readout');
+const bloomCountEl = document.getElementById('bloom-count');
+const plantedCountEl = document.getElementById('planted-count');
+const audioToggleBtn = document.getElementById('audio-toggle');
+const homeBtn = document.getElementById('home-btn');
+const uiToggleBtn = document.getElementById('ui-toggle');
+const restoreHudBtn = document.getElementById('restore-hud-btn');
+const hudTop = document.getElementById('hud');
+const hudBottom = document.getElementById('hud-bottom');
+const moodButtons = document.querySelectorAll('.mood-btn');
+const wordForm = document.getElementById('word-form');
+const wordInput = document.getElementById('word-input');
+const wordFormBtn = document.getElementById('word-form-btn');
+const wordClearBtn = document.getElementById('word-clear-btn');
+const wordGifBtn = document.getElementById('word-gif-btn');
+const wordGifLabel = document.getElementById('word-gif-label');
+
+const world = new MeadowWorld();
+const fireflies = new FireflySystem(130);
+const petals = new PetalSystem(145);
+const sparks = new SparkSystem();
+const audio = new MeadowAudio();
+
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+// Camera in infinite world coordinates
+const camera = {
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  returningHome: false,
+};
+
+// Pointer / Cursor state
+const cursor = {
+  screenX: viewW * 0.5,
+  screenY: viewH * 0.5,
+  worldX: 0,
+  worldY: 0,
+  vx: 0,
+  vy: 0,
+  speed: 0,
+  active: false,
+  trail: [],
+  isDown: false,
+  dragMoved: false,
+  downX: 0,
+  downY: 0,
+  lastDragX: 0,
+  lastDragY: 0,
+};
+
+// Keyboard movement state
+const keys = new Set();
+
+// Atmospheric & game stats
+let currentMoodKey = 'twilight';
+let bloomCount = 0;
+let plantedCount = 0;
+let hudHidden = false;
+let activeWord = '';
+let wordAura = null;
+let wordMorphAge = 0;
+let veilAlpha = 0;
+const ripples = [];
+
+// GIF transformation recorder state
+const gifRecorder = {
+  active: false,
+  word: '',
+  frames: [],
+  width: 0,
+  height: 0,
+  canvas: null,
+  ctx: null,
+  frameInterval: 0.07,
+  accum: 0,
+  totalFrames: 38,
+  triggerMorphFrame: 5,
+  morphed: false,
+};
+
+// Subtle distant starfield (screen-wrapped parallax)
+const stars = Array.from({ length: 85 }, () => ({
+  x: Math.random() * 2000,
+  y: Math.random() * 1400,
+  r: 0.6 + Math.random() * 1.4,
+  phase: Math.random() * TAU,
+  parallax: 0.04 + Math.random() * 0.08,
+}));
+
+function resize() {
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(viewW * dpr);
+  canvas.height = Math.floor(viewH * dpr);
+  canvas.style.width = `${viewW}px`;
+  canvas.style.height = `${viewH}px`;
+  if (activeWord) {
+    formWord(activeWord, true);
+  }
+}
+
+window.addEventListener('resize', resize);
+resize();
+
+// --- Input Handlers ---
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === wordInput) {
+    if (e.key === 'Escape') {
+      wordInput.blur();
+    }
+    return;
+  }
+
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === 'h') {
+    toggleHud();
+  } else if (k === ' ') {
+    e.preventDefault();
+    triggerBloomWave(camera.x, camera.y, 260, false);
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.key.toLowerCase());
+});
+
+window.addEventListener('blur', () => {
+  keys.clear();
+  cursor.isDown = false;
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  cursor.isDown = true;
+  cursor.dragMoved = false;
+  cursor.downX = e.clientX;
+  cursor.downY = e.clientY;
+  cursor.lastDragX = e.clientX;
+  cursor.lastDragY = e.clientY;
+  cursor.screenX = e.clientX;
+  cursor.screenY = e.clientY;
+  cursor.active = true;
+  camera.returningHome = false;
+});
+
+window.addEventListener('pointermove', (e) => {
+  const prevX = cursor.screenX;
+  const prevY = cursor.screenY;
+  cursor.screenX = e.clientX;
+  cursor.screenY = e.clientY;
+  cursor.active = true;
+
+  if (cursor.isDown) {
+    const dx = e.clientX - cursor.lastDragX;
+    const dy = e.clientY - cursor.lastDragY;
+    const totalDist = Math.hypot(e.clientX - cursor.downX, e.clientY - cursor.downY);
+    if (totalDist > 6) {
+      cursor.dragMoved = true;
+      camera.x -= dx;
+      camera.y -= dy;
+      camera.vx = -dx * 16;
+      camera.vy = -dy * 16;
+      camera.returningHome = false;
+    }
+    cursor.lastDragX = e.clientX;
+    cursor.lastDragY = e.clientY;
+  }
+
+  cursor.vx = (cursor.screenX - prevX) * 20;
+  cursor.vy = (cursor.screenY - prevY) * 20;
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (cursor.isDown && !cursor.dragMoved && e.target === canvas) {
+    const wx = camera.x + (e.clientX - viewW * 0.5);
+    const wy = camera.y + (e.clientY - viewH * 0.5);
+    plantAndPulse(wx, wy);
+  }
+  cursor.isDown = false;
+});
+
+canvas.addEventListener('pointerleave', () => {
+  cursor.active = false;
+});
+
+// Trackpad / wheel smooth roaming across the meadow
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    camera.returningHome = false;
+    camera.vx += e.deltaX * 2.2;
+    camera.vy += e.deltaY * 2.2;
+  },
+  { passive: false }
+);
+
+// HUD Interactions
+moodButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    moodButtons.forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMoodKey = btn.dataset.mood;
+  });
+});
+
+audioToggleBtn.addEventListener('click', () => {
+  const on = audio.toggle();
+  audioToggleBtn.setAttribute('aria-pressed', String(on));
+});
+
+homeBtn.addEventListener('click', () => {
+  camera.returningHome = true;
+});
+
+function toggleHud() {
+  hudHidden = !hudHidden;
+  hudTop.classList.toggle('hud-hidden', hudHidden);
+  hudBottom.classList.toggle('hud-hidden', hudHidden);
+  restoreHudBtn.classList.toggle('hidden', !hudHidden);
+}
+
+uiToggleBtn.addEventListener('click', toggleHud);
+restoreHudBtn.addEventListener('click', toggleHud);
+
+// --- Word Formation & GIF Export ---
+
+let wordFontReady = false;
+async function ensureWordFont() {
+  if (wordFontReady || !document.fonts) return;
+  try {
+    await Promise.race([
+      document.fonts.load('600 64px "Merienda"'),
+      new Promise((r) => setTimeout(r, 800)),
+    ]);
+  } catch {
+    // Fallback gracefully if offline
+  }
+  wordFontReady = true;
+}
+
+async function formWord(word, silent = false) {
+  const clean = (word || '').trim().slice(0, 20);
+  if (!clean) return false;
+
+  await ensureWordFont();
+  const sampled = sampleWordTargets(clean, viewW, viewH, 420, 340);
+  if (sampled.fireflyTargets.length === 0) return false;
+
+  activeWord = clean;
+  wordAura = sampled;
+  if (!silent) {
+    wordMorphAge = 0;
+  }
+
+  fireflies.setWordTargets(sampled.fireflyTargets, camera.x, camera.y, viewW, viewH, sampled.particleScale);
+  petals.setWordTargets(sampled.petalTargets, camera.x, camera.y, viewW, viewH, sampled.particleScale);
+  wordClearBtn.classList.remove('hidden');
+
+  if (!silent) {
+    audio.playRippleChord();
+  }
+  return true;
+}
+
+function releaseWord() {
+  activeWord = '';
+  wordMorphAge = 0;
+  fireflies.clearWordTargets(wind);
+  petals.clearWordTargets(wind);
+  wordClearBtn.classList.add('hidden');
+}
+
+async function startGifRecording(word) {
+  if (gifRecorder.active) return;
+
+  const clean = (word || '').trim().slice(0, 20);
+  if (!clean) {
+    wordForm.classList.add('needs-word');
+    wordInput.focus();
+    setTimeout(() => wordForm.classList.remove('needs-word'), 900);
+    return;
+  }
+
+  await ensureWordFont();
+
+  // Size down proportionally for crisp, fast GIF encoding
+  const maxW = 480;
+  const scale = Math.min(1, maxW / viewW);
+  const gw = Math.max(240, Math.round((viewW * scale) / 2) * 2);
+  const gh = Math.max(160, Math.round((viewH * scale) / 2) * 2);
+
+  if (!gifRecorder.canvas) {
+    gifRecorder.canvas = document.createElement('canvas');
+    gifRecorder.ctx = gifRecorder.canvas.getContext('2d', { willReadFrequently: true });
+  }
+  gifRecorder.canvas.width = gw;
+  gifRecorder.canvas.height = gh;
+
+  // Release first so the GIF captures the full transformation from meadow -> word!
+  releaseWord();
+
+  gifRecorder.active = true;
+  gifRecorder.word = clean;
+  gifRecorder.frames = [];
+  gifRecorder.width = gw;
+  gifRecorder.height = gh;
+  gifRecorder.accum = gifRecorder.frameInterval; // capture frame 0 immediately
+  gifRecorder.morphed = false;
+
+  wordGifBtn.disabled = true;
+  wordFormBtn.disabled = true;
+  wordGifLabel.textContent = '0%';
+}
+
+function finishGifRecording() {
+  gifRecorder.active = false;
+  wordGifLabel.textContent = 'Encoding…';
+
+  const frames = gifRecorder.frames;
+  const gw = gifRecorder.width;
+  const gh = gifRecorder.height;
+  const slug = gifRecorder.word
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'meadow';
+
+  // Yield one tick so "Encoding..." paints smoothly before synchronous LZW pass
+  setTimeout(() => {
+    try {
+      const gifBytes = encodeAnimatedGif(frames, gw, gh, 7);
+      const blob = new Blob([gifBytes], { type: 'image/gif' });
+      const url = URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `infinite-bloom-${slug}.gif`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } finally {
+      gifRecorder.frames = [];
+      wordGifBtn.disabled = false;
+      wordFormBtn.disabled = false;
+      wordGifLabel.textContent = 'GIF';
+    }
+  }, 20);
+}
+
+wordForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = wordInput.value.trim();
+  if (!text) {
+    wordForm.classList.add('needs-word');
+    wordInput.focus();
+    setTimeout(() => wordForm.classList.remove('needs-word'), 900);
+    return;
+  }
+  wordInput.blur();
+  formWord(text);
+});
+
+wordClearBtn.addEventListener('click', () => {
+  releaseWord();
+});
+
+wordGifBtn.addEventListener('click', () => {
+  const targetWord = wordInput.value.trim() || activeWord;
+  wordInput.blur();
+  startGifRecording(targetWord);
+});
+
+// --- Magical Actions ---
+
+function plantAndPulse(wx, wy) {
+  // Plant 1-3 clustered flowers right at the click
+  const mainFlower = world.plantFlower(wx, wy, Math.random() < 0.25);
+  plantedCount++;
+  plantedCountEl.textContent = plantedCount.toLocaleString();
+
+  // Optional tiny companion buds
+  for (let i = 0; i < 2; i++) {
+    const a = Math.random() * TAU;
+    const dist = 16 + Math.random() * 24;
+    world.plantFlower(wx + Math.cos(a) * dist, wy + Math.sin(a) * dist, false);
+    plantedCount++;
+  }
+  plantedCountEl.textContent = plantedCount.toLocaleString();
+
+  petals.spawnBurst(wx, wy - mainFlower.stemHeight, mainFlower.paletteIdx, 10);
+  triggerBloomWave(wx, wy, 210, true);
+  const pan = clamp(((wx - camera.x) / Math.max(viewW * 0.5, 1)), -0.85, 0.85);
+  audio.playRippleChord(pan);
+}
+
+function triggerBloomWave(wx, wy, maxRadius = 220, scatterFlies = true) {
+  ripples.push({
+    x: wx,
+    y: wy,
+    age: 0,
+    duration: 0.95,
+    maxRadius,
+  });
+
+  if (scatterFlies) {
+    fireflies.scatterFrom(wx, wy, maxRadius * 0.9);
+  }
+
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * TAU + Math.random() * 0.3;
+    const sp = 45 + Math.random() * 90;
+    sparks.spawn(wx, wy, Math.cos(a) * sp, Math.sin(a) * sp, '#fff4b8', 2.6, 1.0);
+  }
+}
+
+// --- Simulation & Rendering Loop ---
+
+let lastTime = performance.now();
+let simTime = 0;
+let lastSparkSpawn = 0;
+let lastHudUpdate = 0;
+
+// Unified dynamic meadow breeze: shifts direction smoothly and speeds up / slows down in swells
+const wind = {
+  angle: 0.32,
+  nx: Math.cos(0.32),
+  ny: Math.sin(0.32),
+  strength: 0.45,
+  vx: Math.cos(0.32) * 0.45,
+  vy: Math.sin(0.32) * 0.45,
+  wavePhase: 0,
+};
+
+function update(dt) {
+  simTime += dt;
+  if (activeWord) {
+    wordMorphAge += dt;
+    veilAlpha = Math.min(1, veilAlpha + dt * 1.4);
+  } else if (veilAlpha > 0) {
+    veilAlpha = Math.max(0, veilAlpha - dt * 0.65);
+    if (veilAlpha === 0) {
+      wordAura = null;
+    }
+  }
+
+  // Keyboard roaming velocity
+  let moveX = 0;
+  let moveY = 0;
+  if (keys.has('w') || keys.has('arrowup')) moveY -= 1;
+  if (keys.has('s') || keys.has('arrowdown')) moveY += 1;
+  if (keys.has('a') || keys.has('arrowleft')) moveX -= 1;
+  if (keys.has('d') || keys.has('arrowright')) moveX += 1;
+
+  if (moveX !== 0 || moveY !== 0) {
+    camera.returningHome = false;
+    const len = Math.hypot(moveX, moveY);
+    const speed = keys.has('shift') ? 680 : 390;
+    camera.vx = lerp(camera.vx, (moveX / len) * speed, clamp(dt * 8, 0, 1));
+    camera.vy = lerp(camera.vy, (moveY / len) * speed, clamp(dt * 8, 0, 1));
+  } else if (camera.returningHome) {
+    const dx = -camera.x;
+    const dy = -camera.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4) {
+      camera.x = 0;
+      camera.y = 0;
+      camera.vx = 0;
+      camera.vy = 0;
+      camera.returningHome = false;
+    } else {
+      camera.vx = dx * 3.8;
+      camera.vy = dy * 3.8;
+    }
+  } else {
+    const damping = Math.pow(0.035, dt);
+    camera.vx *= damping;
+    camera.vy *= damping;
+  }
+
+  camera.x += camera.vx * dt;
+  camera.y += camera.vy * dt;
+
+  // Update cursor world coordinates
+  cursor.worldX = camera.x + (cursor.screenX - viewW * 0.5);
+  cursor.worldY = camera.y + (cursor.screenY - viewH * 0.5);
+  cursor.speed = Math.hypot(cursor.vx, cursor.vy);
+  cursor.vx *= Math.pow(0.01, dt);
+  cursor.vy *= Math.pow(0.01, dt);
+
+  // Cursor ribbon trail & stardust
+  if (cursor.active) {
+    cursor.trail.push({ x: cursor.worldX, y: cursor.worldY, age: 0 });
+    if (cursor.trail.length > 18) cursor.trail.shift();
+
+    if (cursor.speed > 18 && simTime - lastSparkSpawn > 0.025) {
+      lastSparkSpawn = simTime;
+      sparks.spawn(
+        cursor.worldX + (Math.random() - 0.5) * 10,
+        cursor.worldY + (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 28,
+        (Math.random() - 0.5) * 28 - 10,
+        Math.random() > 0.4 ? '#fff3b0' : '#a5f3fc',
+        2.1,
+        0.75
+      );
+    }
+  }
+  for (let i = cursor.trail.length - 1; i >= 0; i--) {
+    cursor.trail[i].age += dt;
+    if (cursor.trail[i].age > 0.35) {
+      cursor.trail.splice(i, 1);
+    }
+  }
+
+  // Dynamic directional meadow breeze that swells and lulls organically
+  wind.angle = simTime * 0.11 + Math.sin(simTime * 0.047) * 1.9;
+  const swell = 0.5 + 0.5 * Math.sin(simTime * 0.25 + Math.sin(simTime * 0.11) * 1.3);
+  const subSwell = 0.5 + 0.5 * Math.sin(simTime * 0.52 + 1.2);
+  wind.strength = 0.16 + swell * 0.62 + subSwell * 0.22;
+  wind.nx = Math.cos(wind.angle);
+  wind.ny = Math.sin(wind.angle);
+  wind.vx = wind.nx * wind.strength;
+  wind.vy = wind.ny * wind.strength;
+  wind.wavePhase += dt * (1.1 + wind.strength * 2.4);
+
+  // Update ripples
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    ripples[i].age += dt;
+    if (ripples[i].age >= ripples[i].duration) {
+      ripples.splice(i, 1);
+    }
+  }
+
+  // Gather visible chunks + planted flowers
+  const visibleChunks = world.getVisibleChunks(camera.x, camera.y, viewW, viewH, 160);
+  const interactionRadius = 96;
+  const interactionR2 = interactionRadius * interactionRadius;
+
+  const updateFlower = (f) => {
+    // Organic breathing & natural infinite blooming cycle
+    const naturalCycle = 0.5 + 0.5 * Math.sin(simTime * f.autoCycleSpeed + f.autoCycleOffset);
+    let desired = clamp(f.baseBloom + naturalCycle * 0.35, 0.18, 1.0);
+
+    // Cursor hover awakening
+    let touched = false;
+    if (cursor.active) {
+      const dx = f.x - cursor.worldX;
+      const dy = f.y - f.stemHeight * 0.5 - cursor.worldY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < interactionR2) {
+        const proximity = 1 - Math.sqrt(d2) / interactionRadius;
+        desired = Math.max(desired, 1.02 + proximity * 0.22);
+        f.energy = Math.max(f.energy, proximity);
+        touched = true;
+      }
+    }
+
+    // Ripple wave awakening
+    for (const rip of ripples) {
+      const progress = rip.age / rip.duration;
+      const ringR = rip.maxRadius * (1 - Math.pow(1 - progress, 3));
+      const d = Math.hypot(f.x - rip.x, f.y - rip.y);
+      if (Math.abs(d - ringR) < 42) {
+        desired = Math.max(desired, 1.24);
+        f.energy = 1.0;
+        touched = true;
+      }
+    }
+
+    if (touched && !f.awakened) {
+      f.awakened = true;
+      bloomCount++;
+      petals.spawnBurst(f.x, f.y - f.stemHeight, f.paletteIdx, 5);
+      sparks.spawn(f.x, f.y - f.stemHeight, (Math.random() - 0.5) * 30, -28 - Math.random() * 25, '#fef08a', 2.4, 0.9);
+      const pan = clamp((f.x - camera.x) / Math.max(viewW * 0.5, 1), -0.85, 0.85);
+      audio.playBloomChime(f.paletteIdx, 0.65, pan);
+    }
+
+    f.targetBloom = desired;
+    f.bloom = lerp(f.bloom, f.targetBloom, clamp(dt * (touched ? 7.5 : 1.8), 0, 1));
+    f.energy = Math.max(0, f.energy - dt * 0.85);
+  };
+
+  for (const ch of visibleChunks) {
+    for (const f of ch.flowers) {
+      updateFlower(f);
+    }
+  }
+  for (const f of world.plantedFlowers) {
+    updateFlower(f);
+  }
+
+  // Update particle systems
+  fireflies.update(
+    dt,
+    simTime,
+    camera.x,
+    camera.y,
+    viewW,
+    viewH,
+    cursor.worldX,
+    cursor.worldY,
+    cursor.speed,
+    cursor.active,
+    wind
+  );
+  petals.update(
+    dt,
+    simTime,
+    camera.x,
+    camera.y,
+    viewW,
+    viewH,
+    wind,
+    cursor.worldX,
+    cursor.worldY,
+    cursor.vx,
+    cursor.vy,
+    cursor.active
+  );
+  sparks.update(dt);
+
+  const cursorNormX = (cursor.screenX / Math.max(viewW, 1)) * 2 - 1;
+  audio.updateBreeze(simTime, wind, cursorNormX, cursor.speed, cursor.active);
+
+  // Periodic HUD readout update
+  if (simTime - lastHudUpdate > 0.12) {
+    lastHudUpdate = simTime;
+    const metersE = Math.round(camera.x / 24);
+    const metersN = Math.round(-camera.y / 24);
+    const ns = metersN >= 0 ? `${metersN}m N` : `${Math.abs(metersN)}m S`;
+    const ew = metersE >= 0 ? `${metersE}m E` : `${Math.abs(metersE)}m W`;
+    coordsEl.textContent = `${ns} · ${ew}`;
+    bloomCountEl.textContent = bloomCount.toLocaleString();
+  }
+
+  return visibleChunks;
+}
+
+function render(visibleChunks) {
+  const mood = MOODS[currentMoodKey];
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  // 1. Deep atmospheric meadow gradient background
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
+  bgGrad.addColorStop(0, mood.bgTop);
+  bgGrad.addColorStop(0.55, mood.bgMid);
+  bgGrad.addColorStop(1, mood.bgBottom);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, viewW, viewH);
+
+  // 2. Subtle parallax starlight & optional Aurora ribbons
+  for (const s of stars) {
+    const sx = (((s.x - camera.x * s.parallax) % viewW) + viewW) % viewW;
+    const sy = (((s.y - camera.y * s.parallax) % viewH) + viewH) % viewH;
+    const twinkle = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(simTime * 1.4 + s.phase));
+    ctx.fillStyle = `rgba(240, 248, 255, ${twinkle * 0.48})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, s.r, 0, TAU);
+    ctx.fill();
+  }
+
+  if (mood.auroraRibbon) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    mood.auroraRibbon.forEach((col, idx) => {
+      const yBase = viewH * (0.16 + idx * 0.14);
+      const bandHeight = 160;
+      const grad = ctx.createLinearGradient(0, yBase - bandHeight * 0.5, 0, yBase + bandHeight * 0.85);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(0.45, col);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, yBase - bandHeight * 0.5);
+      for (let x = 0; x <= viewW; x += 60) {
+        const wave = Math.sin(x * 0.004 + simTime * 0.35 + idx * 1.7) * 38;
+        ctx.lineTo(x, yBase - bandHeight * 0.35 + wave);
+      }
+      for (let x = viewW; x >= 0; x -= 60) {
+        const wave = Math.sin(x * 0.004 + simTime * 0.35 + idx * 1.7) * 38;
+        ctx.lineTo(x, yBase + bandHeight * 0.75 + wave);
+      }
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  // Enter world-space camera transform
+  ctx.save();
+  ctx.translate(viewW * 0.5 - camera.x, viewH * 0.5 - camera.y);
+
+  // 3. Soft ground biome washes & glowing dew motes
+  for (const ch of visibleChunks) {
+    for (const blob of ch.groundBlobs) {
+      const grad = ctx.createRadialGradient(blob.x, blob.y, 10, blob.x, blob.y, blob.r);
+      grad.addColorStop(0, blob.variant === 'A' ? mood.groundPatchA : mood.groundPatchB);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(blob.x, blob.y, blob.r, 0, TAU);
+      ctx.fill();
+    }
+
+    for (const dew of ch.dewDrops) {
+      const glow = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(simTime * 1.8 + dew.phase));
+      ctx.fillStyle = dew.hue;
+      ctx.globalAlpha = glow * 0.5;
+      ctx.beginPath();
+      ctx.arc(dew.x, dew.y, dew.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // 4. Grass layer
+  for (const ch of visibleChunks) {
+    for (const tuft of ch.grass) {
+      world.drawGrassTuft(
+        ctx,
+        tuft,
+        simTime,
+        wind,
+        cursor.worldX,
+        cursor.worldY,
+        cursor.active,
+        mood
+      );
+    }
+  }
+
+  // 5. Depth-sorted visible flowers (chunk flowers + user-planted flowers)
+  const visibleFlowers = [];
+  const cullLeft = camera.x - viewW * 0.5 - 80;
+  const cullRight = camera.x + viewW * 0.5 + 80;
+  const cullTop = camera.y - viewH * 0.5 - 80;
+  const cullBottom = camera.y + viewH * 0.5 + 110;
+
+  for (const ch of visibleChunks) {
+    for (const f of ch.flowers) {
+      if (f.x >= cullLeft && f.x <= cullRight && f.y >= cullTop && f.y <= cullBottom) {
+        visibleFlowers.push(f);
+      }
+    }
+  }
+  for (const f of world.plantedFlowers) {
+    if (f.x >= cullLeft && f.x <= cullRight && f.y >= cullTop && f.y <= cullBottom) {
+      visibleFlowers.push(f);
+    }
+  }
+
+  visibleFlowers.sort((a, b) => a.y - b.y);
+
+  for (const f of visibleFlowers) {
+    drawFlower(ctx, f, simTime, wind, mood);
+  }
+
+  // 6. Bloom ripples
+  for (const rip of ripples) {
+    drawBloomRipple(ctx, rip);
+  }
+
+  // Soft twilight clearing behind the formed word — fades in & out smoothly with formation/disintegration
+  if (veilAlpha > 0.01 && wordAura) {
+    const easeSettle = veilAlpha * veilAlpha * (3 - 2 * veilAlpha);
+    const centerY = camera.y + wordAura.offsetY;
+    const veilRx = Math.max(wordAura.boundsW * 0.80, Math.min(viewW * 0.48, 520));
+    const veilRy = Math.max(wordAura.boundsH * 1.25, Math.min(viewH * 0.30, 230));
+
+    ctx.save();
+    ctx.translate(camera.x, centerY);
+    ctx.scale(1, veilRy / veilRx);
+    const veilGrad = ctx.createRadialGradient(0, 0, veilRx * 0.28, 0, 0, veilRx);
+    veilGrad.addColorStop(0, `rgba(4, 7, 18, ${0.90 * easeSettle})`);
+    veilGrad.addColorStop(0.72, `rgba(4, 7, 18, ${0.62 * easeSettle})`);
+    veilGrad.addColorStop(1, 'rgba(4, 7, 18, 0)');
+    ctx.fillStyle = veilGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, veilRx, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 7. Bioluminescent Fireflies, Stardust Sparks & Floating Petals (petals layered on top so colors shine)
+  fireflies.draw(ctx, simTime, mood);
+  sparks.draw(ctx);
+  petals.draw(ctx);
+
+  // 8. Cursor luminous aura & wand trail
+  if (cursor.active) {
+    drawCursorMagic(ctx, mood);
+  }
+
+  ctx.restore(); // exit world transform
+
+  // 9. Gentle screen-space mist wisps
+  const mistGrad = ctx.createRadialGradient(
+    viewW * 0.3 + Math.sin(simTime * 0.15) * 90,
+    viewH * 0.35 + Math.cos(simTime * 0.12) * 60,
+    20,
+    viewW * 0.5,
+    viewH * 0.5,
+    Math.max(viewW, viewH) * 0.75
+  );
+  mistGrad.addColorStop(0, mood.mistColor);
+  mistGrad.addColorStop(0.5, mood.mistAccent);
+  mistGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = mistGrad;
+  ctx.fillRect(0, 0, viewW, viewH);
+
+  ctx.restore(); // exit DPR scale
+}
+
+function drawCursorMagic(ctx, mood) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Soft ribbon trail
+  if (cursor.trail.length > 1) {
+    for (let i = 1; i < cursor.trail.length; i++) {
+      const p0 = cursor.trail[i - 1];
+      const p1 = cursor.trail[i];
+      const alpha = (1 - p1.age / 0.35) * 0.38;
+      if (alpha <= 0) continue;
+      ctx.strokeStyle = mood.cursorCore;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = (i / cursor.trail.length) * 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+  }
+
+  // Luminous aura around cursor
+  ctx.globalAlpha = 1;
+  const auraR = 64 + Math.sin(simTime * 3.2) * 6;
+  const grad = ctx.createRadialGradient(cursor.worldX, cursor.worldY, 2, cursor.worldX, cursor.worldY, auraR);
+  grad.addColorStop(0, mood.cursorGlow);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cursor.worldX, cursor.worldY, auraR, 0, TAU);
+  ctx.fill();
+
+  // Crisp glowing cursor core
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cursor.worldX, cursor.worldY, 3.8, 0, TAU);
+  ctx.fill();
+
+  ctx.strokeStyle = mood.cursorCore;
+  ctx.lineWidth = 1.2;
+  ctx.globalAlpha = 0.65;
+  ctx.beginPath();
+  ctx.arc(cursor.worldX, cursor.worldY, 10 + Math.sin(simTime * 4) * 1.5, 0, TAU);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function frame(now) {
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  const visibleChunks = update(dt);
+  render(visibleChunks);
+
+  if (gifRecorder.active) {
+    gifRecorder.accum += dt;
+    if (gifRecorder.accum >= gifRecorder.frameInterval) {
+      gifRecorder.accum -= gifRecorder.frameInterval;
+
+      if (!gifRecorder.morphed && gifRecorder.frames.length >= gifRecorder.triggerMorphFrame) {
+        gifRecorder.morphed = true;
+        formWord(gifRecorder.word);
+      }
+
+      gifRecorder.ctx.drawImage(canvas, 0, 0, gifRecorder.width, gifRecorder.height);
+      const imgData = gifRecorder.ctx.getImageData(0, 0, gifRecorder.width, gifRecorder.height).data;
+      gifRecorder.frames.push(new Uint8ClampedArray(imgData));
+
+      const pct = Math.min(99, Math.round((gifRecorder.frames.length / gifRecorder.totalFrames) * 100));
+      wordGifLabel.textContent = `${pct}%`;
+
+      if (gifRecorder.frames.length >= gifRecorder.totalFrames) {
+        finishGifRecording();
+      }
+    }
+  }
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
